@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Generative AI — Module Quiz</title>
+
+<!--
+  =========================================================================
+  SETUP INSTRUCTIONS (read before hosting)
+  =========================================================================
+  1. Go to https://console.firebase.google.com -> Create a project (free tier is fine).
+  2. Inside the project: click the </> "Web app" icon -> register an app ->
+     copy the firebaseConfig object it gives you.
+  3. Paste your values into the CONFIG block below (replace every "PASTE_..." string).
+  4. In the left menu go to Build -> Firestore Database -> Create database ->
+     start in TEST MODE (fine for a classroom quiz; lock it down later if you reuse it).
+  5. Put this file (quiz.html) and questions.js in the SAME folder.
+  6. Open quiz.html directly in a browser (double-click) — it works with no server.
+     To host: drag the folder into Netlify, or push to a GitHub repo and enable
+     GitHub Pages. No build step needed, it's a static file.
+  7. To see results after the quiz: open Firebase Console -> Firestore Database ->
+     collection "quizResults". Every submission is one document.
+  =========================================================================
+-->
+
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+
+<style>
+  :root{
+    --navy:#1a237e;
+    --navy-dark:#101763;
+    --bg:#f5f5f5;
+    --white:#ffffff;
+    --text:#212121;
+    --muted:#6b6b6b;
+    --border:#e0e0e0;
+    --green:#2e7d32;
+    --green-bg:#e8f5e9;
+    --yellow:#f9a825;
+    --yellow-bg:#fff8e1;
+    --blue:#1565c0;
+    --blue-bg:#e3f2fd;
+    --grey-bg:#eeeeee;
+    --red:#c62828;
+    --red-bg:#ffebee;
+    --orange:#e65100;
+    --m1:#6C4FF7;--m2:#0288d1;--m3:#2e7d32;--m4:#e65100;--m5:#ad1457;--m6:#4e342e;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    min-height:100vh;
+  }
+  .screen{display:none;}
+  .screen.active{display:block;}
+  button{font-family:inherit;cursor:pointer;border:none;}
+  input{font-family:inherit;}
+
+  /* ---------- LOGIN SCREEN ---------- */
+  #screen-login{
+    min-height:100vh;
+    display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,var(--navy) 0%,var(--navy-dark) 100%);
+    padding:20px;
+  }
+  .login-card{
+    background:var(--white);
+    width:100%;max-width:420px;
+    border-radius:10px;
+    padding:40px 36px;
+    box-shadow:0 20px 60px rgba(0,0,0,0.3);
+  }
+  .login-card h1{
+    font-size:22px;color:var(--navy);margin-bottom:6px;text-align:center;
+  }
+  .login-card .sub{
+    text-align:center;color:var(--muted);font-size:13px;margin-bottom:28px;
+  }
+  .field{margin-bottom:18px;}
+  .field label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text);}
+  .field input{
+    width:100%;padding:11px 12px;border:1.5px solid var(--border);border-radius:6px;font-size:14px;
+    transition:border-color .15s;
+  }
+  .field input:focus{outline:none;border-color:var(--navy);}
+  .field .err{color:var(--red);font-size:12px;margin-top:5px;display:none;}
+  #btn-start{
+    width:100%;padding:13px;background:var(--navy);color:#fff;border-radius:6px;
+    font-size:15px;font-weight:600;margin-top:8px;transition:background .15s;
+  }
+  #btn-start:hover{background:var(--navy-dark);}
+  .login-meta{margin-top:20px;text-align:center;color:var(--muted);font-size:12px;}
+
+  /* ---------- QUIZ SCREEN ---------- */
+  #screen-quiz{padding-top:60px;}
+  .topbar{
+    position:fixed;top:0;left:0;right:0;height:60px;
+    background:var(--navy);color:#fff;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 24px;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.2);
+  }
+  .topbar .tb-left{font-weight:700;font-size:16px;}
+  .topbar .tb-center{font-weight:600;font-size:15px;background:rgba(255,255,255,0.12);padding:6px 14px;border-radius:20px;}
+  .topbar .tb-right{display:flex;align-items:center;gap:18px;font-size:14px;}
+  .topbar .timer{font-variant-numeric:tabular-nums;font-weight:700;background:rgba(255,255,255,0.12);padding:6px 12px;border-radius:6px;}
+
+  .quiz-layout{display:flex;min-height:calc(100vh - 60px);}
+
+  .sidebar{
+    width:260px;flex-shrink:0;
+    background:var(--white);border-right:1px solid var(--border);
+    padding:16px;position:fixed;top:60px;bottom:0;overflow-y:auto;
+  }
+  .sidebar h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:10px;}
+  .qgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;}
+  .qbtn{
+    aspect-ratio:1;border-radius:5px;font-size:12px;font-weight:600;
+    background:var(--grey-bg);color:var(--text);border:1.5px solid transparent;
+    display:flex;align-items:center;justify-content:center;transition:transform .1s;
+  }
+  .qbtn:hover{transform:scale(1.08);}
+  .qbtn.visited{background:var(--yellow-bg);color:var(--yellow);border-color:var(--yellow);}
+  .qbtn.answered{background:var(--green-bg);color:var(--green);border-color:var(--green);}
+  .qbtn.current{background:var(--blue);color:#fff;border-color:var(--blue);}
+  .legend{margin-top:16px;font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:6px;}
+  .legend span{display:inline-flex;align-items:center;gap:6px;}
+  .dot{width:10px;height:10px;border-radius:3px;display:inline-block;}
+
+  .main-area{flex:1;margin-left:260px;padding:28px 40px;max-width:900px;}
+  .qcard{
+    background:var(--white);border-radius:10px;padding:32px;
+    box-shadow:0 1px 4px rgba(0,0,0,0.08);
+    animation:fadein .25s ease;
+  }
+  @keyframes fadein{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}
+  .qmeta{display:flex;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap;}
+  .pill{padding:5px 12px;border-radius:20px;color:#fff;font-size:12px;font-weight:600;}
+  .badge{padding:4px 10px;border-radius:5px;font-size:11px;font-weight:700;text-transform:uppercase;}
+  .badge.Easy{background:var(--green-bg);color:var(--green);}
+  .badge.Intermediate{background:var(--yellow-bg);color:var(--orange);}
+  .badge.Advanced{background:var(--red-bg);color:var(--red);}
+  .qnum{color:var(--muted);font-size:13px;font-weight:600;}
+  .qtext{font-size:19px;line-height:1.5;font-weight:600;margin-bottom:26px;color:var(--text);}
+  .options{display:flex;flex-direction:column;gap:12px;}
+  .opt{
+    width:100%;text-align:left;padding:14px 18px;border:1.5px solid var(--border);
+    border-radius:8px;background:var(--white);font-size:14.5px;display:flex;gap:12px;align-items:flex-start;
+    transition:all .12s;
+  }
+  .opt:hover{border-color:var(--navy);background:#f8f9ff;}
+  .opt.selected{border-color:var(--blue);background:var(--blue-bg);font-weight:600;}
+  .opt .oletter{
+    width:26px;height:26px;border-radius:50%;background:var(--grey-bg);color:var(--text);
+    display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0;
+  }
+  .opt.selected .oletter{background:var(--blue);color:#fff;}
+
+  .navrow{display:flex;justify-content:space-between;align-items:center;margin-top:28px;gap:12px;flex-wrap:wrap;}
+  .navrow .navgrp{display:flex;gap:10px;}
+  .btn{padding:11px 20px;border-radius:6px;font-size:14px;font-weight:600;transition:opacity .15s;}
+  .btn:hover{opacity:.88;}
+  .btn:disabled{opacity:.4;cursor:not-allowed;}
+  .btn-outline{background:var(--white);border:1.5px solid var(--navy);color:var(--navy);}
+  .btn-navy{background:var(--navy);color:#fff;}
+  .btn-green{background:var(--green);color:#fff;}
+  .btn-red-outline{background:var(--white);border:1.5px solid var(--red);color:var(--red);}
+
+  /* ---------- RESULTS SCREEN ---------- */
+  #screen-results{padding:40px 20px;max-width:900px;margin:0 auto;}
+  .res-hero{
+    background:var(--navy);color:#fff;border-radius:12px;padding:36px;text-align:center;margin-bottom:24px;
+  }
+  .res-hero .score{font-size:48px;font-weight:800;}
+  .res-hero .pct{font-size:18px;opacity:.85;margin-top:4px;}
+  .res-hero .grade{
+    display:inline-block;margin-top:14px;padding:6px 18px;border-radius:20px;
+    background:rgba(255,255,255,0.15);font-weight:700;font-size:14px;letter-spacing:.04em;
+  }
+  .res-hero .time{margin-top:10px;font-size:13px;opacity:.75;}
+  .res-card{background:var(--white);border-radius:10px;padding:24px;margin-bottom:20px;box-shadow:0 1px 4px rgba(0,0,0,0.08);}
+  .res-card h2{font-size:15px;margin-bottom:16px;color:var(--navy);}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border);}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;}
+  .diffrow{display:flex;gap:14px;flex-wrap:wrap;}
+  .diffbox{flex:1;min-width:140px;background:var(--grey-bg);border-radius:8px;padding:16px;text-align:center;}
+  .diffbox .n{font-size:22px;font-weight:800;}
+  .diffbox .l{font-size:12px;color:var(--muted);margin-top:4px;}
+  .actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px;}
+  #save-notice{font-size:13px;padding:10px 14px;border-radius:6px;margin-bottom:16px;display:none;}
+  #save-notice.warn{background:var(--yellow-bg);color:var(--orange);display:block;}
+  #save-notice.ok{background:var(--green-bg);color:var(--green);display:block;}
+  .review-item{padding:16px 0;border-bottom:1px solid var(--border);}
+  .review-item .rq{font-weight:600;margin-bottom:10px;}
+  .review-opt{padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:6px;border:1px solid var(--border);}
+  .review-opt.correct{background:var(--green-bg);border-color:var(--green);color:var(--green);}
+  .review-opt.wrong{background:var(--red-bg);border-color:var(--red);color:var(--red);}
+
+  /* ---------- MODALS ---------- */
+  .modal-bg{
+    display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:200;
+    align-items:center;justify-content:center;padding:20px;
+  }
+  .modal-bg.active{display:flex;}
+  .modal{background:#fff;border-radius:10px;padding:28px;max-width:380px;width:100%;text-align:center;}
+  .modal p{font-size:14.5px;margin-bottom:20px;color:var(--text);}
+  .modal .mrow{display:flex;gap:10px;justify-content:center;}
+
+  /* ---------- RESPONSIVE ---------- */
+  @media (max-width:820px){
+    .sidebar{
+      position:fixed;top:60px;left:0;right:0;bottom:auto;width:100%;height:74px;
+      display:flex;align-items:center;padding:8px 10px;overflow-x:auto;overflow-y:hidden;
+    }
+    .sidebar h3{display:none;}
+    .qgrid{display:flex;gap:6px;}
+    .qbtn{width:34px;height:34px;flex-shrink:0;}
+    .legend{display:none;}
+    .main-area{margin-left:0;margin-top:74px;padding:18px;max-width:100%;}
+    .topbar{padding:0 12px;}
+    .topbar .tb-left{font-size:13px;}
+    .topbar .tb-right{gap:10px;font-size:12px;}
+    .qcard{padding:20px;}
+    .qtext{font-size:16px;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ SCREEN 1: LOGIN ============ -->
+<div id="screen-login" class="screen active">
+  <div class="login-card">
+    <h1>Generative AI — Module Quiz</h1>
+    <div class="sub">120 Questions · 6 Modules · No negative marking</div>
+    <div class="field">
+      <label for="in-name">Full Name</label>
+      <input id="in-name" type="text" placeholder="Enter your full name" autocomplete="name">
+      <div class="err" id="err-name">Please enter your name.</div>
+    </div>
+    <div class="field">
+      <label for="in-email">Email</label>
+      <input id="in-email" type="email" placeholder="you@example.com" autocomplete="email">
+      <div class="err" id="err-email">Please enter a valid email.</div>
+    </div>
+    <button id="btn-start">Start Quiz</button>
+    <div class="login-meta">Your name and email are recorded with your score.</div>
+  </div>
+</div>
+
+<!-- ============ SCREEN 2: QUIZ ============ -->
+<div id="screen-quiz" class="screen">
+  <div class="topbar">
+    <div class="tb-left">GenAI Quiz</div>
+    <div class="tb-center" id="tb-progress">Q1/120</div>
+    <div class="tb-right">
+      <div class="timer" id="tb-timer">00:00</div>
+      <div id="tb-name"></div>
+    </div>
+  </div>
+  <div class="quiz-layout">
+    <div class="sidebar">
+      <h3>Questions</h3>
+      <div class="qgrid" id="qgrid"></div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--grey-bg);border:1px solid #ccc;"></span> Not visited</span>
+        <span><span class="dot" style="background:var(--yellow);"></span> Visited</span>
+        <span><span class="dot" style="background:var(--green);"></span> Answered</span>
+        <span><span class="dot" style="background:var(--blue);"></span> Current</span>
+      </div>
+    </div>
+    <div class="main-area">
+      <div class="qcard">
+        <div class="qmeta">
+          <span class="pill" id="q-module"></span>
+          <span class="badge" id="q-difficulty"></span>
+          <span class="qnum" id="q-index"></span>
+        </div>
+        <div class="qtext" id="q-text"></div>
+        <div class="options" id="q-options"></div>
+        <div class="navrow">
+          <div class="navgrp">
+            <button class="btn btn-outline" id="btn-prev">← Previous</button>
+            <button class="btn btn-outline" id="btn-next">Next →</button>
+          </div>
+          <div class="navgrp">
+            <button class="btn btn-red-outline" id="btn-submit-anyway">Submit anyway</button>
+            <button class="btn btn-green" id="btn-submit" style="display:none;">Submit Quiz</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SCREEN 3: RESULTS ============ -->
+<div id="screen-results" class="screen">
+  <div id="save-notice"></div>
+  <div class="res-hero">
+    <div class="score" id="res-score">0 / 120</div>
+    <div class="pct" id="res-pct">0%</div>
+    <div class="grade" id="res-grade">—</div>
+    <div class="time" id="res-time"></div>
+  </div>
+
+  <div class="res-card">
+    <h2>Module-wise Breakdown</h2>
+    <table>
+      <thead><tr><th>Module</th><th>Questions</th><th>Correct</th><th>Wrong</th><th>Score</th></tr></thead>
+      <tbody id="res-module-table"></tbody>
+    </table>
+  </div>
+
+  <div class="res-card">
+    <h2>Difficulty Breakdown</h2>
+    <div class="diffrow" id="res-diff"></div>
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-outline" id="btn-review">Review Answers</button>
+  </div>
+
+  <div class="res-card" id="review-wrap" style="display:none;">
+    <h2>Review Answers</h2>
+    <div id="review-list"></div>
+  </div>
+
+  <div class="res-card">
+    <h2>Top Scorers</h2>
+    <table>
+      <thead><tr><th>Rank</th><th>Name</th><th>Score</th><th>Percentage</th><th>Date</th></tr></thead>
+      <tbody id="leaderboard-table"><tr><td colspan="5" style="color:var(--muted);">Loading leaderboard…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ============ MODAL: Submit anyway confirm ============ -->
+<div class="modal-bg" id="modal-submit">
+  <div class="modal">
+    <p id="modal-text">Some questions unanswered. Submit anyway?</p>
+    <div class="mrow">
+      <button class="btn btn-outline" id="modal-cancel">Cancel</button>
+      <button class="btn btn-green" id="modal-confirm">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Load the question bank (must define window.QUIZ_QUESTIONS) -->
+<script src="questions.js"></script>
+
+<script>
+(function(){
+  "use strict";
+
+  /* =========================================================
+     FIREBASE CONFIG — replace every PASTE_ value with your own
+     ========================================================= */
+  const firebaseConfig = {
+  apiKey: "AIzaSyDYvezSe7T8335Y7YmGbl1AD-rczz-n0nE",
+  authDomain: "indira-quiz.firebaseapp.com",
+  projectId: "indira-quiz",
+  storageBucket: "indira-quiz.firebasestorage.app",
+  messagingSenderId: "696899180462",
+  appId: "1:696899180462:web:7fb26ffa6a55dfd4acda3f",
+  measurementId: "G-24RYFJZH4N"
+ };
+
+  let db = null;
+  try{
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+  }catch(e){
+    console.warn("Firebase not configured yet:", e);
+  }
+
+  const MODULE_COLORS = {};
+  const COLOR_LIST = ["m1","m2","m3","m4","m5","m6"];
+
+  /* ---------- STATE ---------- */
+  let student = { name:"", email:"" };
+  let questions = [];      // final randomized-within-module ordered array (120)
+  let current = 0;
+  let answers = {};         // id -> "A"/"B"/"C"/"D"
+  let visited = {};         // id -> true
+  let startTime = null;
+  let timerInterval = null;
+  let elapsedSeconds = 0;
+  let submitted = false;
+
+  /* ---------- HELPERS ---------- */
+  function shuffle(arr){
+    const a = arr.slice();
+    for(let i=a.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [a[i],a[j]]=[a[j],a[i]];
+    }
+    return a;
+  }
+
+  function buildQuestionOrder(){
+    const raw = window.QUIZ_QUESTIONS || [];
+    const byModule = {};
+    const moduleOrder = [];
+    raw.forEach(q=>{
+      if(!byModule[q.module]){ byModule[q.module]=[]; moduleOrder.push(q.module); }
+      byModule[q.module].push(q);
+    });
+    moduleOrder.forEach((m,i)=>{ MODULE_COLORS[m] = COLOR_LIST[i % COLOR_LIST.length]; });
+    let out = [];
+    moduleOrder.forEach(m=>{ out = out.concat(shuffle(byModule[m])); });
+    return out;
+  }
+
+  function fmtTime(sec){
+    const m = Math.floor(sec/60).toString().padStart(2,"0");
+    const s = Math.floor(sec%60).toString().padStart(2,"0");
+    return m+":"+s;
+  }
+
+  /* ---------- SCREEN SWITCH ---------- */
+  function showScreen(id){
+    document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+    document.getElementById(id).classList.add("active");
+  }
+
+  /* ---------- LOGIN ---------- */
+  document.getElementById("btn-start").addEventListener("click", function(){
+    const name = document.getElementById("in-name").value.trim();
+    const email = document.getElementById("in-email").value.trim();
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    document.getElementById("err-name").style.display = name ? "none":"block";
+    document.getElementById("err-email").style.display = emailOk ? "none":"block";
+    if(!name || !emailOk) return;
+
+    student = { name, email };
+    questions = buildQuestionOrder();
+    if(questions.length === 0){
+      alert("No questions found. Make sure questions.js is in the same folder and defines QUIZ_QUESTIONS.");
+      return;
+    }
+    document.getElementById("tb-name").textContent = student.name;
+    initSidebar();
+    startTime = Date.now();
+    timerInterval = setInterval(()=>{
+      elapsedSeconds = Math.floor((Date.now()-startTime)/1000);
+      document.getElementById("tb-timer").textContent = fmtTime(elapsedSeconds);
+    },1000);
+    showScreen("screen-quiz");
+    renderQuestion(0);
+  });
+
+  /* ---------- SIDEBAR ---------- */
+  function initSidebar(){
+    const grid = document.getElementById("qgrid");
+    grid.innerHTML = "";
+    questions.forEach((q,i)=>{
+      const b = document.createElement("button");
+      b.className = "qbtn";
+      b.textContent = i+1;
+      b.dataset.index = i;
+      b.addEventListener("click", ()=>{ renderQuestion(i); });
+      grid.appendChild(b);
+    });
+  }
+
+  function refreshSidebar(){
+    const buttons = document.querySelectorAll(".qbtn");
+    buttons.forEach((b,i)=>{
+      const q = questions[i];
+      b.classList.remove("visited","answered","current");
+      if(i === current){ b.classList.add("current"); }
+      else if(answers[q.id]){ b.classList.add("answered"); }
+      else if(visited[q.id]){ b.classList.add("visited"); }
+    });
+  }
+
+  /* ---------- RENDER QUESTION ---------- */
+  function renderQuestion(idx){
+    if(idx < 0 || idx >= questions.length) return;
+    current = idx;
+    const q = questions[idx];
+    visited[q.id] = true;
+
+    const modColorClass = MODULE_COLORS[q.module] || "m1";
+    const pill = document.getElementById("q-module");
+    pill.textContent = q.module.replace(/^Module \d+:\s*/,"Module "+(q.module.match(/\d+/)?.[0]||"")+" — ");
+    pill.textContent = q.module;
+    pill.style.background = getComputedStyle(document.documentElement).getPropertyValue("--"+modColorClass);
+
+    const badge = document.getElementById("q-difficulty");
+    badge.textContent = q.difficulty;
+    badge.className = "badge " + q.difficulty;
+
+    document.getElementById("q-index").textContent = "Question "+(idx+1)+" of "+questions.length;
+    document.getElementById("q-text").textContent = q.question;
+    document.getElementById("tb-progress").textContent = "Q"+(idx+1)+"/"+questions.length;
+
+    const optWrap = document.getElementById("q-options");
+    optWrap.innerHTML = "";
+    const letters = ["A","B","C","D"];
+    q.options.forEach((opt,i)=>{
+      const letter = letters[i];
+      const b = document.createElement("button");
+      b.className = "opt" + (answers[q.id]===letter ? " selected":"");
+      b.innerHTML = '<span class="oletter">'+letter+'</span><span>'+escapeHtml(opt)+'</span>';
+      b.addEventListener("click", ()=> selectOption(q, letter));
+      optWrap.appendChild(b);
+    });
+
+    document.getElementById("btn-prev").disabled = idx===0;
+    document.getElementById("btn-next").disabled = idx===questions.length-1;
+
+    refreshSidebar();
+    updateSubmitVisibility();
+  }
+
+  function escapeHtml(s){
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  function selectOption(q, letter){
+    answers[q.id] = letter;
+    renderQuestion(current); // reflect selection immediately
+    updateSubmitVisibility();
+    setTimeout(()=>{
+      if(current < questions.length-1){
+        renderQuestion(current+1);
+      }
+    }, 300);
+  }
+
+  document.getElementById("btn-prev").addEventListener("click", ()=> renderQuestion(current-1));
+  document.getElementById("btn-next").addEventListener("click", ()=> renderQuestion(current+1));
+
+  function allVisited(){
+    return questions.every(q => visited[q.id]);
+  }
+  function unansweredCount(){
+    return questions.filter(q => !answers[q.id]).length;
+  }
+  function updateSubmitVisibility(){
+    document.getElementById("btn-submit").style.display = allVisited() ? "inline-block":"none";
+  }
+
+  /* ---------- SUBMIT FLOW ---------- */
+  const modalBg = document.getElementById("modal-submit");
+  document.getElementById("btn-submit").addEventListener("click", ()=>{
+    const u = unansweredCount();
+    if(u > 0){
+      document.getElementById("modal-text").textContent = u+" questions unanswered. Submit anyway?";
+      modalBg.classList.add("active");
+    } else {
+      finishQuiz();
+    }
+  });
+  document.getElementById("btn-submit-anyway").addEventListener("click", ()=>{
+    const u = unansweredCount();
+    document.getElementById("modal-text").textContent = u+" questions unanswered. Submit anyway?";
+    modalBg.classList.add("active");
+  });
+  document.getElementById("modal-cancel").addEventListener("click", ()=> modalBg.classList.remove("active"));
+  document.getElementById("modal-confirm").addEventListener("click", ()=>{
+    modalBg.classList.remove("active");
+    finishQuiz();
+  });
+
+  function finishQuiz(){
+    if(submitted) return;
+    submitted = true;
+    clearInterval(timerInterval);
+    showScreen("screen-results");
+    computeAndRenderResults();
+  }
+
+  /* ---------- RESULTS ---------- */
+  let lastResults = null;
+
+  function computeAndRenderResults(){
+    let score = 0;
+    const moduleStats = {}; // module -> {q,correct,wrong}
+    const diffStats = { Easy:{total:0,correct:0}, Intermediate:{total:0,correct:0}, Advanced:{total:0,correct:0} };
+
+    questions.forEach(q=>{
+      if(!moduleStats[q.module]) moduleStats[q.module] = {q:0,correct:0,wrong:0};
+      moduleStats[q.module].q++;
+      diffStats[q.difficulty].total++;
+
+      const given = answers[q.id];
+      if(given && given === q.correct){
+        score++;
+        moduleStats[q.module].correct++;
+        diffStats[q.difficulty].correct++;
+      } else {
+        moduleStats[q.module].wrong++;
+      }
+    });
+
+    const total = questions.length;
+    const pct = total ? Math.round((score/total)*10000)/100 : 0;
+    let grade = "Needs Revision";
+    if(pct>=90) grade="A+";
+    else if(pct>=75) grade="A";
+    else if(pct>=60) grade="B";
+    else if(pct>=45) grade="C";
+
+    document.getElementById("res-score").textContent = score+" / "+total;
+    document.getElementById("res-pct").textContent = pct+"%";
+    document.getElementById("res-grade").textContent = "Grade: "+grade;
+    document.getElementById("res-time").textContent = "Time taken: "+fmtTime(elapsedSeconds);
+
+    const tbody = document.getElementById("res-module-table");
+    tbody.innerHTML = "";
+    Object.keys(moduleStats).forEach(m=>{
+      const s = moduleStats[m];
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td>"+m+"</td><td>"+s.q+"</td><td>"+s.correct+"</td><td>"+s.wrong+"</td><td>"+s.correct+"/"+s.q+"</td>";
+      tbody.appendChild(tr);
+    });
+
+    const diffWrap = document.getElementById("res-diff");
+    diffWrap.innerHTML = "";
+    [["Easy",60],["Intermediate",30],["Advanced",30]].forEach(([label])=>{
+      const s = diffStats[label];
+      const box = document.createElement("div");
+      box.className = "diffbox";
+      box.innerHTML = '<div class="n">'+s.correct+"/"+s.total+'</div><div class="l">'+label+'</div>';
+      diffWrap.appendChild(box);
+    });
+
+    const moduleScores = {};
+    Object.keys(moduleStats).forEach(m=> moduleScores[m] = moduleStats[m].correct);
+
+    lastResults = { score, total, pct, moduleScores };
+
+    saveToFirestore(score, total, pct, moduleScores);
+    loadLeaderboard();
+  }
+
+  function saveToFirestore(score, total, pct, moduleScores){
+    const notice = document.getElementById("save-notice");
+    if(!db){
+      notice.className = "warn";
+      notice.textContent = "Could not save to server (Firebase not configured).";
+      return;
+    }
+    db.collection("quizResults").add({
+      name: student.name,
+      email: student.email,
+      score: score,
+      totalQuestions: total,
+      percentage: pct,
+      moduleScores: moduleScores,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      timeTakenSeconds: elapsedSeconds
+    }).then(()=>{
+      notice.className = "ok";
+      notice.textContent = "Result saved successfully.";
+    }).catch((err)=>{
+      console.error(err);
+      notice.className = "warn";
+      notice.textContent = "Could not save to server. Your result is shown below.";
+    });
+  }
+
+  function loadLeaderboard(){
+    const tbody = document.getElementById("leaderboard-table");
+    if(!db){
+      tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">Leaderboard unavailable (Firebase not configured).</td></tr>';
+      return;
+    }
+    db.collection("quizResults").orderBy("score","desc").limit(10).get()
+      .then(snap=>{
+        if(snap.empty){
+          tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No results yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = "";
+        let rank = 1;
+        snap.forEach(doc=>{
+          const d = doc.data();
+          const date = d.timestamp && d.timestamp.toDate ? d.timestamp.toDate().toLocaleDateString() : "—";
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td>"+rank+"</td><td>"+escapeHtml(d.name||"—")+"</td><td>"+d.score+"</td><td>"+d.percentage+"%</td><td>"+date+"</td>";
+          tbody.appendChild(tr);
+          rank++;
+        });
+      })
+      .catch(err=>{
+        console.error(err);
+        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">Could not load leaderboard.</td></tr>';
+      });
+  }
+
+  /* ---------- REVIEW ANSWERS ---------- */
+  document.getElementById("btn-review").addEventListener("click", ()=>{
+    const wrap = document.getElementById("review-wrap");
+    const list = document.getElementById("review-list");
+    if(wrap.style.display === "none"){
+      list.innerHTML = "";
+      const letters = ["A","B","C","D"];
+      questions.forEach((q,i)=>{
+        const given = answers[q.id];
+        const div = document.createElement("div");
+        div.className = "review-item";
+        let html = '<div class="rq">'+(i+1)+". "+escapeHtml(q.question)+'</div>';
+        q.options.forEach((opt,j)=>{
+          const letter = letters[j];
+          let cls = "review-opt";
+          if(letter === q.correct) cls += " correct";
+          else if(letter === given && given !== q.correct) cls += " wrong";
+          html += '<div class="'+cls+'">'+letter+". "+escapeHtml(opt)+'</div>';
+        });
+        div.innerHTML = html;
+        list.appendChild(div);
+      });
+      wrap.style.display = "block";
+      document.getElementById("btn-review").textContent = "Hide Answers";
+    } else {
+      wrap.style.display = "none";
+      document.getElementById("btn-review").textContent = "Review Answers";
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
